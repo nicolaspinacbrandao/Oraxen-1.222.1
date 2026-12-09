@@ -1,46 +1,65 @@
-name: Build Oraxen from ZIP
+name: Build Oraxen 1.222.1 JAR
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'oraxen-1.222.1.zip'
+      - '.github/workflows/build-oraxen.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oraxen-1-222-1-build
+  cancel-in-progress: true
 
 jobs:
   build:
+    name: Build shaded Oraxen JAR
     runs-on: ubuntu-latest
-
+    timeout-minutes: 45
     steps:
-      - name: Checkout repository
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP archive
-        run: |
-          mkdir -p extracted
-          unzip -q oraxen-1.222.1.zip -d extracted
-          # Se vier uma pasta única dentro do ZIP, move o conteúdo para "extracted"
-          inner_dir=$(find extracted -mindepth 1 -maxdepth 1 -type d)
-          if [ -n "$inner_dir" ] && [ ! -f "extracted/build.gradle.kts" ]; then
-            mv "$inner_dir"/* extracted/
-          fi
-
-      - name: Set up JDK 25
+      - name: Set up Java 21 and 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
-          cache: gradle
+          java-version: |
+            21
+            25
 
-      - name: Build with Gradle
-        working-directory: extracted
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Extract Oraxen source
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew build --no-daemon
+          set -euo pipefail
+          test -s oraxen-1.222.1.zip
+          mkdir -p source dist
+          unzip -q oraxen-1.222.1.zip -d source
+          WRAPPER="$(find source -type f -name gradlew -print -quit)"
+          test -n "$WRAPPER"
+          PROJECT_DIR="$(dirname "$WRAPPER")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Compile and test Oraxen
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          chmod +x ./gradlew
+          ./gradlew clean build --no-daemon --stacktrace
+          test -s build/libs/oraxen-1.222.1.jar
+          cp build/libs/oraxen-1.222.1.jar "$GITHUB_WORKSPACE/dist/"
 
       - name: Upload compiled JAR
         uses: actions/upload-artifact@v4
         with:
-          name: oraxen-jar
-          path: |
-            extracted/build/libs/*.jar
-            !extracted/build/libs/*-plain.jar
-            !extracted/build/libs/*-sources.jar
-            !extracted/build/libs/*-javadoc.jar
-            
+          name: Oraxen-1.222.1-JAR
+          path: dist/oraxen-1.222.1.jar
+          if-no-files-found: error
+          retention-days: 14
